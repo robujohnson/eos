@@ -291,13 +291,16 @@ def date_undated_demos(wb):
     rows = list(ws.iter_rows(min_row=2))
     head = [c.value for c in next(ws.iter_rows(max_row=1))]
     di, ri = head.index('Demo file'), head.index('Result')
-    by_pair = {}
+    by_pair, dated, latest = {}, set(), ''
     for r in rows:
         name, res = r[di].value, r[ri].value
-        if not name or DATED.search(str(name)):
-            continue
         m = RESULT.match(str(res or ''))
-        if not m:
+        if not name or not m:
+            continue
+        d = re.search(r'(\d{4}-\d{2}-\d{2})_\d{2}-\d{2}', str(name))
+        if d:   # a properly named demo: that pair has a match on that date
+            dated.add((tuple(sorted((m.group(1), m.group(3)))), d.group(1)))
+            latest = max(latest, d.group(1))
             continue
         by_pair.setdefault(tuple(sorted((m.group(1), m.group(3)))), []).append((str(name), m.group(1), int(m.group(2)), m.group(3), int(m.group(4))))
     if not by_pair:
@@ -305,7 +308,10 @@ def date_undated_demos(wb):
     sched = load_playoff_schedule()
     rename = {}
     for pair, maps in by_pair.items():
-        entries = sorted([e for e in sched if e.get('a') and e.get('b') and tuple(sorted((e['a'], e['b']))) == pair],
+        # candidate matches: this pair, already played by the newest demo in the sheet, and not already
+        # covered by properly named demos of the same pair on that date
+        entries = sorted([e for e in sched if e.get('a') and e.get('b') and tuple(sorted((e['a'], e['b']))) == pair
+                          and (not latest or e['date'] <= latest) and (pair, e['date']) not in dated],
                          key=lambda e: (e['date'], e.get('time', '')))
         if len(entries) <= 1:
             series = [maps]   # one playoff meeting: all their undated maps belong to it
@@ -331,6 +337,8 @@ def date_undated_demos(wb):
                       f'these maps count as regular season: ' + ', '.join(m[0] for m in ser))
                 continue
             e = entries[i]
+            if len(ser) > (e.get('bo') or 3):
+                print(f'WARNING: {len(ser)} undated maps matched to {e["label"]} (BO{e.get("bo") or 3}) - check the series on the site')
             h = hashlib.md5((e['label'] + e['date']).encode()).hexdigest()
             uid = f'{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}'
             hh, mm = (int(x) for x in e.get('time', '00:00').split(':'))
