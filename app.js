@@ -1077,7 +1077,10 @@
       if (m.a && m.b && played.some(function (s) { return s.date >= m.date && ((s.A === m.a && s.B === m.b) || (s.A === m.b && s.B === m.a)); })) return false;
       return true;
     });
-    if (!up.length) { $('upcoming').innerHTML = '<p class="muted">No upcoming matches scheduled.</p>'; return; }
+    if (!up.length) {
+      $('upcoming').innerHTML = '<p class="muted">' + (seasonChampion ? 'EOS 14 is over – <b>' + esc(seasonChampion) + '</b> are the champions. Final bracket and placings are under Playoffs at the top.' : 'No upcoming matches scheduled.') + '</p>';
+      return;
+    }
     function rec(t) { var r = standingsPos[t]; return r ? r.w + '–' + r.l : ''; }
     function teamRow(t) {
       if (!t) return '<div class="up-tbd">TBD</div>';
@@ -1113,13 +1116,15 @@
   ];
   var BW = 196, TITLE = 18, ROW = 30, BH = TITLE + ROW * 2;
   function seriesResult(a, b, date) {
+    // the series between these teams on the scheduled date, else the first one after it (rematches!)
     var s = Object.keys(seriesById).map(function (k) { return seriesById[k]; }).filter(function (s) {
       return s.date >= date && ((s.A === a && s.B === b) || (s.A === b && s.B === a));
-    })[0];
+    }).sort(function (x, y) { return (x.date !== date) - (y.date !== date) || (x.date < y.date ? -1 : x.date > y.date ? 1 : 0); })[0];
     if (!s) return null;
     return s.A === a ? [s.wa, s.wb] : [s.wb, s.wa];
   }
   // Teams for later rounds come from earlier results when schedule.js doesn't name them yet.
+  var seasonChampion = null;
   var BRACKET_FEED = { ubf: [['ubsf1', 'w'], ['ubsf2', 'w']], lbf: [['ubsf1', 'l'], ['ubsf2', 'l']], cons: [['ubf', 'l'], ['lbf', 'w']], gf: [['ubf', 'w'], ['cons', 'w']] };
   function renderBracket(entries) {
     if (!entries.length) return '';
@@ -1153,6 +1158,14 @@
         '<div class="br-title"><span>' + esc(b.short) + '</span><span class="br-when">' + when + '</span></div>' +
         '<div class="br-match">' + row(m.a, 0) + row(m.b, 1) + '</div></div>';
     });
+    // when the grand final is played: champion banner and final placings
+    var champ = '';
+    seasonChampion = outcome.gf ? outcome.gf.w : null;
+    if (outcome.gf) {
+      var place = [outcome.gf.w, outcome.gf.l, outcome.cons && outcome.cons.l, outcome.lbf && outcome.lbf.l];
+      champ = '<div class="champ-banner"><div class="cb-main">' + logo(outcome.gf.w) + '<div><div class="cb-k">🏆 EOS 14 champions</div><div class="cb-n">' + esc(outcome.gf.w) + '</div></div></div>' +
+        '<ol class="cb-places">' + place.map(function (t, i) { return t ? '<li><span class="cb-p">' + ordinal(i + 1) + '</span>' + logo(t) + esc(t) + '</li>' : ''; }).join('') + '</ol></div>';
+    }
     function c(key) { var b = BRACKET.filter(function (x) { return x.key === key; })[0]; return { l: b.x, r: b.x + BW, y: b.y + TITLE + ROW }; }
     function elbow(from, to) {
       var a = c(from), b = c(to), mx = a.r + (b.l - a.r) / 2;
@@ -1161,7 +1174,7 @@
     var W = 424 + BW, H = 284 + BH + 4;
     var lines = '<svg class="br-lines" width="' + W + '" height="' + H + '" aria-hidden="true">' +
       elbow('ubsf1', 'ubf') + elbow('ubsf2', 'ubf') + elbow('lbf', 'cons') + elbow('ubf', 'gf') + elbow('cons', 'gf') + '</svg>';
-    return '<div class="panel br-wrap"><div class="br-fit" data-w="' + W + '" data-h="' + H + '"><div class="br" style="width:' + W + 'px;height:' + H + 'px">' +
+    return champ + '<div class="panel br-wrap"><div class="br-fit" data-w="' + W + '" data-h="' + H + '"><div class="br" style="width:' + W + 'px;height:' + H + 'px">' +
       '<span class="br-lab" style="top:0">Upper bracket</span><span class="br-lab" style="top:258px">Lower bracket</span>' + lines + boxes.join('') + '</div></div></div>';
   }
   // Shrink the bracket to fit its column (down to 80 %; narrower screens scroll sideways).
