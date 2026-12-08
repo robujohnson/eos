@@ -62,7 +62,7 @@
       name: r.Player, team: r.Team, maps: r.Maps, rounds: rounds, row: r, adv: a,
       low: rounds < MIN,
       rating: num(r['EOS Rating']), adj: num(r['EOS Rating (sample-adjusted)']), r2: num(r['Rating 2.0 (approx.)']),
-      roundSwing: num(r['Round Swing / rd']), duelSwing: num(r['Duel Swing / map']), ecoSwing: num(r['Eco Swing']),
+      roundSwing: num(r['Round Swing / rd']), duelSwing: num(a['Firepower|Duel win% over expected']), duelSwingMap: num(r['Duel Swing / map']), ecoSwing: num(r['Eco Swing']),
       k: r.K, d: r.D, pm: r['+/-'], adr: num(r.ADR), kast: num(r.KAST), hs: num(r['HS%']),
       ekpr: num(r.eKPR), eadr: num(r.eADR), open: num(r['Opening win%']), clutches: r['Clutches won'],
       kprRole: num(r['KPR vs role']),
@@ -182,6 +182,18 @@
     gunTotals[r.Weapon] = (gunTotals[r.Weapon] || 0) + n;
   });
   var HAS_GUNS = Object.keys(gunData).length > 0;
+  // Duels per player (all gun duels in the Weapons sheet). Duel Swing per duel = won - expected, per duel,
+  // which is the sheet's 'Duel win% over expected'; duels per round says how many fights he takes.
+  var duelCount = {};
+  rows(D.weapons).forEach(function (r) { var k = (r.Player + '|' + r.Team).toLowerCase(); duelCount[k] = (duelCount[k] || 0) + (r.Duels || 0); });
+  players.forEach(function (p) {
+    p.duels = duelCount[(p.name + '|' + p.team).toLowerCase()] || null;
+    p.duelsRd = p.duels && p.rounds ? p.duels / p.rounds : null;
+  });
+  // Flank kills (from the stats tool, when present): kills on an enemy who wasn't facing the shooter
+  var FLANK_COL = 'Positioning|Flank kills';
+  players.forEach(function (p) { var f = num(p.adv[FLANK_COL]); p.flank24 = f != null && p.rounds ? f / p.rounds * 24 : null; });
+  var HAS_FLANK = players.some(function (p) { return p.flank24 != null; });
   // single guns worth a leaderboard of their own (100+ duels in the league)
   var GUN_SINGLES = Object.keys(gunTotals).filter(function (w) { return gunTotals[w] >= 100; })
     .sort(function (a, b) { return gunTotals[b] - gunTotals[a]; });
@@ -307,7 +319,7 @@
 
   var TILES = [
     { lab: 'Round Swing', get: function (p) { return p.roundSwing; }, fmt: function (v) { return signedPct(v, 2) + ' /rd'; } },
-    { lab: 'Duel Swing', get: function (p) { return p.duelSwing; }, fmt: function (v) { return signedPct(v, 0) + ' /map'; } },
+    { lab: 'Duel Swing', get: function (p) { return p.duelSwing; }, fmt: function (v, p) { return signedPct(v, 1) + ' per duel' + (p.duelsRd ? ' · ' + p.duelsRd.toFixed(2) + ' duels /rd' : ''); } },
     { lab: 'Eco Swing', get: function (p) { return p.ecoSwing; }, fmt: function (v) { return signedPct(v, 1); } },
     { lab: 'Opening duels', get: function (p) { return p.open; }, fmt: function (v, p) { return pctS(v, 0) + (p.openAtt ? ' of ' + p.openAtt : ''); } },
     { lab: 'Clutching', get: function (p) { return p.clutchSwing; }, fmt: function (v, p) { return (p.clutches != null ? p.clutches : 0) + '/' + (p.clutchAtt != null ? p.clutchAtt : '–') + ' won'; } },
@@ -397,7 +409,7 @@
   function renderLeaders() {
     var cats = [
       ['Round Swing', function (p) { return p.roundSwing; }, function (v) { return signedPct(v, 2); }],
-      ['Duel Swing / map', function (p) { return p.duelSwing; }, function (v) { return signedPct(v, 0); }],
+      ['Duel Swing / duel', function (p) { return p.duelSwing; }, function (v) { return signedPct(v, 1); }],
       ['Opening attempts', function (p) { return p.openRate; }, function (v) { return pctS(v, 1); }],
       ['Opening win%', function (p) { return p.openAtt >= 10 ? p.open : null; }, function (v) { return pctS(v, 0); }],
       ['Clutches won', function (p) { return p.clutches; }, function (v) { return String(v); }],
@@ -421,7 +433,7 @@
     { k: 'maps', lab: 'Maps', get: function (p) { return p.maps; } },
     { k: 'rating', lab: 'EOS Rating', get: function (p) { return p.rating; } },
     { k: 'rs', lab: 'Round Sw.', get: function (p) { return p.roundSwing; }, title: 'Round Swing per round' },
-    { k: 'ds', lab: 'Duel Sw.', get: function (p) { return p.duelSwing; }, title: 'Duel Swing per map' },
+    { k: 'ds', lab: 'Duel Sw.', get: function (p) { return p.duelSwing; }, title: 'Duel Swing per duel: how much more often a player wins their duels than each duel\u2019s situation predicts' },
     { k: 'kd', lab: 'K-D', get: function (p) { return p.pm; } },
     { k: 'adr', lab: 'ADR', get: function (p) { return p.adr; } }
   ];
@@ -440,13 +452,16 @@
     { k: 'plc', lab: 'Placement', title: 'Crosshair placement, in steps (standard deviations) from the league average', get: function (p) { return p.aimParts && p.aimParts[0]; }, hi: true, cell: function (p) { return stepTxt(p.aimParts[0]); } },
     { k: 'prc', lab: 'Precision', title: 'Head, spray and spotted accuracy, in steps from the league average', get: function (p) { return p.aimParts && p.aimParts[1]; }, hi: true, cell: function (p) { return stepTxt(p.aimParts[1]); } },
     { k: 'str', lab: 'Strafing', title: 'Counter-strafing, in steps from the league average', get: function (p) { return p.aimParts && p.aimParts[2]; }, hi: true, cell: function (p) { return stepTxt(p.aimParts[2]); } },
-    { k: 'dwe', lab: 'Duel +/- exp.', title: 'Duel win% minus the win% expected from each duel\u2019s situation', get: function (p) { return num(p.adv['Firepower|Duel win% over expected']); }, hi: true,
-      cell: function (p) { var v = num(p.adv['Firepower|Duel win% over expected']); return v == null ? '–' : scv(v, signedPct(v, 1)); } },
+    { k: 'dpr', lab: 'Duels/rd', title: 'Gun duels taken per round: how much of the fighting a player does (context for Duel Swing per duel)', get: function (p) { return p.duelsRd; }, hi: true,
+      cell: function (p) { return p.duelsRd == null ? '–' : p.duelsRd.toFixed(2); } },
     { k: 'open', lab: 'Open%', title: 'Opening duels won', get: function (p) { return p.open; }, hi: true, cell: function (p) { return pctS(p.open, 0); } },
     { k: 'trd', lab: 'Trade%', title: 'Trade chances converted into a trade kill', get: function (p) { return num(p.adv['Trading|Trade kill success%']); }, hi: true,
       cell: function (p) { return pctS(num(p.adv['Trading|Trade kill success%']), 0); } },
+    { k: 'flk', lab: 'Flank/24', title: 'Flank kills per 24 rounds: kills on an enemy who wasn\u2019t facing the shooter (side or back)', get: function (p) { return p.flank24; }, hi: true,
+      cell: function (p) { return p.flank24 == null ? '–' : p.flank24.toFixed(1); } },
     { k: 'kpr', lab: 'KPR vs role', title: 'Kills per round minus what is typical for the positions he plays', get: function (p) { return p.kprRole; }, hi: true, cell: function (p) { return p.kprRole == null ? '–' : scv(p.kprRole, signed(p.kprRole, 2)); } }
   ];
+  if (!HAS_FLANK) ADV_COLS = ADV_COLS.filter(function (c) { return c.k !== 'flk'; });   // until the stats tool exports flank kills
   var advanced = false, gunView = false, gunSel = 'g:rifles';
   // Leaderboard phase: 'all' = the spreadsheet's season figures; 'reg' / 'po' = built from the per-map rows
   // (round-weighted, so EOS Rating can differ from the season figure by about 0.01).
@@ -465,11 +480,13 @@
       var rd = num(r.Rounds) || 0;
       a.maps++; a.rounds += rd; a.k += num(r.K) || 0; a.d += num(r.D) || 0;
       a.rat += (unsoft(num(r['EOS Rating'])) || 0) * rd; a.rs += (num(r['Round Swing / rd']) || 0) * rd;
-      a.ds += num(r['Duel Swing / map']) || 0; a.adr += (num(r.ADR) || 0) * rd;
+      a.ds += num(r['Duel Swing / map']) || 0; a.adr += (num(r.ADR) || 0) * rd;   // duel swing in that map
     });
     var out = Object.keys(acc).map(function (k) {
       var a = acc[k], o = Object.create(a.p), R = a.rounds || 1;
-      o.base = a.p; o.maps = a.maps; o.rounds = a.rounds; o.rating = a.rat / R; o.roundSwing = a.rs / R; o.duelSwing = a.ds / a.maps;
+      o.base = a.p; o.maps = a.maps; o.rounds = a.rounds; o.rating = a.rat / R; o.roundSwing = a.rs / R;
+      // per duel: the phase's total duel swing over its estimated duels (his season duels per round x phase rounds)
+      o.duelSwing = a.p.duelsRd ? a.ds / (a.p.duelsRd * a.rounds) : null;
       o.k = a.k; o.d = a.d; o.pm = a.k - a.d; o.adr = a.adr / R; o.low = ph === 'po' ? false : a.rounds < MIN;
       return o;
     });
@@ -581,7 +598,7 @@
         '<td>' + p.maps + '</td>' +
         '<td><span class="rbar"><b>' + fx(p.rating, 2) + '</b><i><s style="width:' + w.toFixed(1) + '%;background:' + (p.low ? '#475569' : ratingColor(p.rating)) + '"></s></i></span></td>' +
         '<td>' + sc(p.roundSwing, signedPct(p.roundSwing, 2)) + '</td>' +
-        '<td>' + sc(p.duelSwing, signedPct(p.duelSwing, 0)) + '</td>' +
+        '<td>' + sc(p.duelSwing, signedPct(p.duelSwing, 1)) + '</td>' +
         '<td>' + p.k + '-' + p.d + ' ' + sc(p.pm, '(' + signed(p.pm, 0) + ')') + '</td>' +
         '<td>' + fx(p.adr, 1) + '</td></tr>';
     }).join('') + '</tbody>';
@@ -605,10 +622,11 @@
       '<rect x="' + L + '" y="' + Y(0) + '" width="' + (X(0) - L) + '" height="' + (H - B - Y(0)) + '" fill="rgba(244,63,94,.05)"/>' +
       '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(0) + '" y2="' + Y(0) + '" stroke="#334155"/>' +
       '<line x1="' + X(0) + '" x2="' + X(0) + '" y1="' + T + '" y2="' + (H - B) + '" stroke="#334155"/>';
-    var xStep = xa > 2.5 ? 1 : 0.5, yStep = ya > 0.06 ? 0.02 : 0.01;
-    for (var v = Math.ceil(xr[0] / xStep) * xStep; v <= xr[1] + 1e-9; v += xStep) g += '<text x="' + X(v) + '" y="' + (H - B + 16) + '" text-anchor="middle" font-size="10" fill="#5d6c87">' + signedPct(v, 0) + '</text>';
-    for (var u = Math.ceil(yr[0] / yStep) * yStep; u <= yr[1] + 1e-9; u += yStep) g += '<text x="' + (L - 6) + '" y="' + (Y(u) + 3) + '" text-anchor="end" font-size="10" fill="#5d6c87">' + signedPct(u, 0) + '</text>';
-    g += '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="11" fill="#38bdf8">Duel Swing per map → wins fights beyond expectation</text>' +
+    function niceStep(span) { var raw = span / 6, pw = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), m = raw / pw; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * pw; }
+    var xStep = niceStep(xr[1] - xr[0]), yStep = niceStep(yr[1] - yr[0]), xDec = xStep < 0.01 ? 1 : 0, yDec = yStep < 0.01 ? 1 : 0;
+    for (var v = Math.ceil(xr[0] / xStep) * xStep; v <= xr[1] + 1e-9; v += xStep) g += '<text x="' + X(v) + '" y="' + (H - B + 16) + '" text-anchor="middle" font-size="10" fill="#5d6c87">' + signedPct(Math.abs(v) < 1e-9 ? 0 : v, xDec) + '</text>';
+    for (var u = Math.ceil(yr[0] / yStep) * yStep; u <= yr[1] + 1e-9; u += yStep) g += '<text x="' + (L - 6) + '" y="' + (Y(u) + 3) + '" text-anchor="end" font-size="10" fill="#5d6c87">' + signedPct(Math.abs(u) < 1e-9 ? 0 : u, yDec) + '</text>';
+    g += '<text x="' + ((L + W - R) / 2) + '" y="' + (H - 6) + '" text-anchor="middle" font-size="11" fill="#38bdf8">Duel Swing per duel → wins fights beyond expectation</text>' +
       '<text transform="translate(13 ' + ((T + H - B) / 2) + ') rotate(-90)" text-anchor="middle" font-size="11" fill="#cbd5e1">Round Swing per round → impact on winning rounds</text>' +
       quad(W - R - 6, T + 14, 'end', '#38bdf8', 'Difference makers', 'wins duels &amp; rounds') +
       quad(L + 6, T + 14, 'start', '#fbbf24', 'Glue players', 'loses duels, still wins rounds') +
@@ -623,7 +641,7 @@
     players.forEach(function (p) {
       if (p.duelSwing == null || p.roundSwing == null || p === current) return;
       var cx = X(p.duelSwing), cy = Y(p.roundSwing), r = 3 + Math.sqrt(p.rounds) / 3;
-      var tip = '<b>' + esc(p.name) + '</b> · ' + esc(p.team) + '<br>EOS ' + fx(p.rating, 2) + ' · ' + p.rounds + ' rds<br>Round ' + signedPct(p.roundSwing, 2) + ' · Duel ' + signedPct(p.duelSwing, 0);
+      var tip = '<b>' + esc(p.name) + '</b> · ' + esc(p.team) + '<br>EOS ' + fx(p.rating, 2) + ' · ' + p.rounds + ' rds<br>Round ' + signedPct(p.roundSwing, 2) + ' · Duel ' + signedPct(p.duelSwing, 1) + ' /duel' + (p.duelsRd ? ' (' + p.duelsRd.toFixed(2) + ' duels /rd)' : '');
       marks += '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + r.toFixed(1) + '" fill="' + colorOf(p.team) + '" fill-opacity="' + (p.low ? 0.25 : 0.75) + '" stroke="#182839" stroke-width="1.5" data-k="' + esc(p.name + '|' + p.team) + '" data-tip="' + esc(tip) + '" style="cursor:pointer"/>';
       if (labelled.indexOf(p) >= 0) labels += '<text x="' + (cx + r + 3).toFixed(1) + '" y="' + (cy + 3.5).toFixed(1) + '" font-size="10.5" fill="#cbd5e1" pointer-events="none">' + esc(p.name) + '</text>';
     });
@@ -1264,7 +1282,10 @@
 
   function renderGlossary() {
     var skip = /anchors|^Models|model \(learned\)/i;
-    $('glossary').innerHTML = (D.glossary || []).filter(function (g) { return !skip.test(g[0]); }).map(function (g) {
+    var extra = [['Duel Swing per duel', 'Every duel has a win chance from its situation (weapons, health, armor, numbers, who saw whom first). Duel Swing adds up won (1) or lost (0) minus that chance. ' +
+      'Per duel it is simply how much more often a player wins their fights than expected, so taking lots of duels doesn\u2019t pad it and taking few doesn\u2019t hide it. Duels per round (Advanced) shows how much of the fighting a player does.']];
+    if (HAS_FLANK) extra.push(['Flank kills / 24 rds', 'Kills on an enemy who wasn\u2019t facing the shooter when the duel started (shot from the side or behind), per 24 rounds.']);
+    $('glossary').innerHTML = (D.glossary || []).filter(function (g) { return !skip.test(g[0]) && !/^Duel Swing$/i.test(g[0]); }).concat(extra).map(function (g) {
       return '<dt>' + esc(g[0]) + '</dt><dd>' + esc(g[1]) + '</dd>';
     }).join('');
   }
